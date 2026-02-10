@@ -1,14 +1,14 @@
-"""Daily summary scheduler with history fetching."""
+"""Daily summary scheduler using Dossier API."""
 import nextcord
 from nextcord.ext import commands, tasks
-from nextcord import Interaction, SlashOption, Color
+from nextcord import Interaction, Color
 from datetime import datetime, timedelta
 from typing import Optional
 import pytz
 import logging
 
 from bot.config import Config
-from bot.analyzer import FeedbackAnalyzer
+from bot.dossier_client import DossierClient
 
 logger = logging.getLogger(__name__)
 
@@ -16,7 +16,7 @@ logger = logging.getLogger(__name__)
 class DailySummaryScheduler(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
-        self.analyzer = FeedbackAnalyzer()
+        self.dossier = DossierClient(Config.DOSSIER_API_URL, Config.DOSSIER_API_KEY)
         self.summary_channel_id: Optional[str] = "1467997889987874980"
         self.last_run: Optional[datetime] = None
         self.schedule_daily.start()
@@ -24,41 +24,18 @@ class DailySummaryScheduler(commands.Cog):
     def cog_unload(self):
         self.schedule_daily.cancel()
 
-    async def _fetch_recent_messages(self) -> list[dict]:
-        messages = []
+    async def _get_summary(self) -> tuple[str, int]:
+        """Fetch a feedback summary from Dossier for the period since last run."""
         if self.last_run:
-            cutoff = self.last_run
+            since = self.last_run.strftime("%Y-%m-%d")
         else:
-            cutoff = datetime.now(pytz.UTC) - timedelta(hours=24)
+            since = (datetime.now(pytz.UTC) - timedelta(hours=24)).strftime("%Y-%m-%d")
 
-        for channel_id in Config.MONITORED_CHANNEL_IDS:
-            try:
-                channel = self.bot.get_channel(int(channel_id))
-                if not channel:
-                    continue
-                async for msg in channel.history(after=cutoff, limit=500):
-                    if msg.author.bot:
-                        continue
-                    messages.append({
-                        "content": msg.content,
-                        "author": str(msg.author),
-                        "channel": channel.name,
-                        "timestamp": msg.created_at.isoformat(),
-                        "jump_url": msg.jump_url
-                    })
-            except Exception as e:
-                logger.error(f"Error fetching channel {channel_id}: {e}")
-
+        until = datetime.now(pytz.UTC).strftime("%Y-%m-%d")
         self.last_run = datetime.now(pytz.UTC)
-        logger.info(f"Fetched {len(messages)} messages")
-        return messages
 
-    async def generate_summary(self) -> tuple[str, list[dict]]:
-        messages = await self._fetch_recent_messages()
-        if not messages:
-            return "Nothing new found. Check back later.", []
-        summary = await self.analyzer.analyze_batch(messages)
-        return summary, messages
+        summary, feedback_count = await self.dossier.get_summary(since, until)
+        return summary, feedback_count
 
     @tasks.loop(hours=24)
     async def schedule_daily(self):
@@ -67,14 +44,14 @@ class DailySummaryScheduler(commands.Cog):
         channel = self.bot.get_channel(int(self.summary_channel_id))
         if not channel:
             return
-        summary, messages = await self.generate_summary()
+        summary, feedback_count = await self._get_summary()
         embed = nextcord.Embed(
             title="Daily Feedback Summary",
             description=summary,
             color=Color.blue(),
             timestamp=datetime.now(pytz.UTC)
         )
-        embed.set_footer(text=f"Analyzed {len(messages)} messages")
+        embed.set_footer(text=f"Based on {feedback_count} feedback records")
         await channel.send(embed=embed)
 
     @schedule_daily.before_loop
@@ -93,14 +70,14 @@ class DailySummaryScheduler(commands.Cog):
     @nextcord.slash_command(name="summary", description="Get a feedback summary now")
     async def summary_command(self, interaction: Interaction):
         await interaction.response.defer()
-        summary, messages = await self.generate_summary()
+        summary, feedback_count = await self._get_summary()
         embed = nextcord.Embed(
             title="Feedback Summary",
             description=summary,
             color=Color.blue(),
             timestamp=datetime.now(pytz.UTC)
         )
-        embed.set_footer(text=f"Analyzed {len(messages)} messages")
+        embed.set_footer(text=f"Based on {feedback_count} feedback records")
         await interaction.followup.send(embed=embed)
 
     @nextcord.slash_command(name="setchannel", description="Set the channel for daily summaries")
