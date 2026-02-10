@@ -1,5 +1,5 @@
 nextcord
-anthropic
+httpx
 aiosqlite
 python-dotenv
 pytz

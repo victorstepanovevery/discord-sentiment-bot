@@ -9,14 +9,12 @@ load_dotenv(env_path)
 
 class Config:
     DISCORD_TOKEN: str = os.environ.get("DISCORD_BOT_TOKEN", "")
-    ANTHROPIC_API_KEY: str = os.environ.get("ANTHROPIC_API_KEY", "")
+    DOSSIER_API_URL: str = os.environ.get("DOSSIER_API_URL", "")
+    DOSSIER_API_KEY: str = os.environ.get("DOSSIER_API_KEY", "")
     DATABASE_PATH: str = os.environ.get("DATABASE_PATH", "sentiment.db")
     LOG_LEVEL: str = os.environ.get("LOG_LEVEL", "INFO")
-    CLAUDE_MODEL: str = "claude-haiku-4-5-20251001"
-    MAX_TOKENS: int = 1000
     SUMMARY_HOUR: int = 8
     SUMMARY_TIMEZONE: str = "America/New_York"
-    MONITORED_APPS: list[str] = ["cora", "spiral", "sparkle", "monologue"]
     MONITORED_CHANNEL_IDS: set[str] = {
         "1019678288618205294",
         "821856844137758730",
@@ -34,8 +32,10 @@ class Config:
         errors = []
         if not cls.DISCORD_TOKEN:
             errors.append("DISCORD_BOT_TOKEN environment variable is required")
-        if not cls.ANTHROPIC_API_KEY:
-            errors.append("ANTHROPIC_API_KEY environment variable is required")
+        if not cls.DOSSIER_API_URL:
+            errors.append("DOSSIER_API_URL environment variable is required")
+        if not cls.DOSSIER_API_KEY:
+            errors.append("DOSSIER_API_KEY environment variable is required")
         if errors:
             raise ValueError("\n".join(errors))
 
