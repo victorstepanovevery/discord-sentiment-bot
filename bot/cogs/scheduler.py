@@ -1,16 +1,17 @@
 """Daily summary scheduler with history fetching."""
 import nextcord
 from nextcord.ext import commands, tasks
-from nextcord import Interaction, SlashOption, Color
+from nextcord import Interaction, Color
 from datetime import datetime, timedelta
 from typing import Optional
 import pytz
 import logging
-
 from bot.config import Config
 from bot.analyzer import FeedbackAnalyzer
 
 logger = logging.getLogger(__name__)
+
+EMBED_DESCRIPTION_LIMIT = 4096
 
 
 class DailySummaryScheduler(commands.Cog):
@@ -35,6 +36,9 @@ class DailySummaryScheduler(commands.Cog):
             try:
                 channel = self.bot.get_channel(int(channel_id))
                 if not channel:
+                    continue
+                # ForumChannels don't support .history() — skip them
+                if isinstance(channel, nextcord.ForumChannel):
                     continue
                 async for msg in channel.history(after=cutoff, limit=500):
                     if msg.author.bot:
@@ -67,7 +71,12 @@ class DailySummaryScheduler(commands.Cog):
         channel = self.bot.get_channel(int(self.summary_channel_id))
         if not channel:
             return
+
         summary, messages = await self.generate_summary()
+
+        if len(summary) > EMBED_DESCRIPTION_LIMIT:
+            summary = summary[:EMBED_DESCRIPTION_LIMIT - 3] + "..."
+
         embed = nextcord.Embed(
             title="Daily Feedback Summary",
             description=summary,
@@ -76,6 +85,11 @@ class DailySummaryScheduler(commands.Cog):
         )
         embed.set_footer(text=f"Analyzed {len(messages)} messages")
         await channel.send(embed=embed)
+        logger.info(f"Daily summary posted ({len(messages)} messages)")
+
+    @schedule_daily.error
+    async def on_schedule_daily_error(self, error):
+        logger.error(f"Unhandled error in schedule_daily: {error}", exc_info=error)
 
     @schedule_daily.before_loop
     async def before_schedule_daily(self):
@@ -94,6 +108,10 @@ class DailySummaryScheduler(commands.Cog):
     async def summary_command(self, interaction: Interaction):
         await interaction.response.defer()
         summary, messages = await self.generate_summary()
+
+        if len(summary) > EMBED_DESCRIPTION_LIMIT:
+            summary = summary[:EMBED_DESCRIPTION_LIMIT - 3] + "..."
+
         embed = nextcord.Embed(
             title="Feedback Summary",
             description=summary,
