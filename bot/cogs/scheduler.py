@@ -1,7 +1,7 @@
 """Daily summary scheduler with history fetching."""
 import nextcord
 from nextcord.ext import commands, tasks
-from nextcord import Interaction, Color
+from nextcord import Interaction
 from datetime import datetime, timedelta
 from typing import Optional
 import pytz
@@ -11,7 +11,28 @@ from bot.analyzer import FeedbackAnalyzer
 
 logger = logging.getLogger(__name__)
 
-EMBED_DESCRIPTION_LIMIT = 4096
+MESSAGE_LIMIT = 2000
+
+
+def _split_message(text: str, limit: int = MESSAGE_LIMIT) -> list[str]:
+    """Split text into chunks that fit within Discord's message limit, breaking on newlines."""
+    if len(text) <= limit:
+        return [text]
+    chunks = []
+    current = []
+    current_len = 0
+    for line in text.splitlines(keepends=True):
+        if current_len + len(line) > limit:
+            if current:
+                chunks.append("".join(current))
+            current = [line]
+            current_len = len(line)
+        else:
+            current.append(line)
+            current_len += len(line)
+    if current:
+        chunks.append("".join(current))
+    return chunks
 
 
 class DailySummaryScheduler(commands.Cog):
@@ -74,17 +95,10 @@ class DailySummaryScheduler(commands.Cog):
 
         summary, messages = await self.generate_summary()
 
-        if len(summary) > EMBED_DESCRIPTION_LIMIT:
-            summary = summary[:EMBED_DESCRIPTION_LIMIT - 3] + "..."
-
-        embed = nextcord.Embed(
-            title="Daily Feedback Summary",
-            description=summary,
-            color=Color.blue(),
-            timestamp=datetime.now(pytz.UTC)
-        )
-        embed.set_footer(text=f"Analyzed {len(messages)} messages")
-        await channel.send(embed=embed)
+        now = datetime.now(pytz.timezone(Config.SUMMARY_TIMEZONE))
+        header = f"**Daily Feedback Summary** · {now.strftime('%b %d, %Y')} · {len(messages)} messages analyzed\n\n"
+        for chunk in _split_message(header + summary):
+            await channel.send(chunk)
         logger.info(f"Daily summary posted ({len(messages)} messages)")
 
     @schedule_daily.error
@@ -109,17 +123,12 @@ class DailySummaryScheduler(commands.Cog):
         await interaction.response.defer()
         summary, messages = await self.generate_summary()
 
-        if len(summary) > EMBED_DESCRIPTION_LIMIT:
-            summary = summary[:EMBED_DESCRIPTION_LIMIT - 3] + "..."
-
-        embed = nextcord.Embed(
-            title="Feedback Summary",
-            description=summary,
-            color=Color.blue(),
-            timestamp=datetime.now(pytz.UTC)
-        )
-        embed.set_footer(text=f"Analyzed {len(messages)} messages")
-        await interaction.followup.send(embed=embed)
+        now = datetime.now(pytz.timezone(Config.SUMMARY_TIMEZONE))
+        header = f"**Feedback Summary** · {now.strftime('%b %d, %Y')} · {len(messages)} messages analyzed\n\n"
+        chunks = _split_message(header + summary)
+        await interaction.followup.send(chunks[0])
+        for chunk in chunks[1:]:
+            await interaction.followup.send(chunk)
 
     @nextcord.slash_command(name="setchannel", description="Set the channel for daily summaries")
     async def set_channel_command(self, interaction: Interaction, channel: nextcord.TextChannel):
